@@ -1,0 +1,64 @@
+suppressPackageStartupMessages({
+  library(quantmod)
+  library(ggplot2)
+})
+
+# --------- Inputs (edit these) ----------
+tickers <- c("MSFT","NVDA","AAPL","COST","PG","JNJ","JPM","AMT","ETN","NEE")
+weights <- c(0.15, 0.10, 0.08, 0.10, 0.07,0.08,0.10,0.07,0.12,0.13)  # must sum to 1
+start_date <- "2020-01-01"
+conf <- 0.95
+set.seed(42)
+
+stopifnot(abs(sum(weights) - 1) < 1e-8)
+
+# --------- Download & returns ----------
+getSymbols(tickers, from = start_date, auto.assign = TRUE)
+prices <- do.call(merge, lapply(tickers, function(t) Ad(get(t))))
+colnames(prices) <- tickers
+rets <- na.omit(diff(log(prices)))
+port_ret <- xts(as.matrix(rets) %*% matrix(weights, ncol = 1), order.by = index(rets))
+r <- as.numeric(port_ret)
+
+# --------- VaR helpers (correct versions) ----------
+hist_VaR <- function(x, conf = 0.95) {
+  perc_idx <- 1 - conf
+  as.numeric(quantile(x, probs = perc_idx, type = 7))
+}
+param_VaR <- function(x, conf = 0.95) {
+  perc_idx <- 1 - conf
+  qnorm(perc_idx, mean = mean(x), sd = sd(x))
+}
+mc_VaR <- function(x, n = 10000, conf = 0.95) {
+  perc_idx <- 1 - conf
+  sims <- rnorm(n, mean = mean(x), sd = sd(x))
+  as.numeric(quantile(sims, probs = perc_idx, type = 7))
+}
+
+# --------- Compute VaR ----------
+VaR_hist_r  <- hist_VaR(r, conf)
+VaR_param_r <- param_VaR(r, conf)
+VaR_mc_r    <- mc_VaR(r, n = 10000, conf = conf)
+
+VaR_tbl <- data.frame(
+  Method = c("Historical","Parametric","Monte Carlo"),
+  VaR_Return = c(VaR_hist_r, VaR_param_r, VaR_mc_r),
+  VaR_LossPct = round(-c(VaR_hist_r, VaR_param_r, VaR_mc_r) * 100, 3)
+)
+print(VaR_tbl)
+
+# --------- Plot: all three cutoffs ----------
+cutoffs <- data.frame(
+  Method = c("Historical","Parametric","Monte Carlo"),
+  xint   = c(VaR_hist_r, VaR_param_r, VaR_mc_r)
+)
+
+ggplot(data.frame(r = r), aes(x = r)) +
+  geom_histogram(bins = 60, fill = "skyblue", color = "black") +
+  geom_vline(data = cutoffs,
+             aes(xintercept = xint, linetype = Method, color = Method),
+             linewidth = 1) +
+  scale_color_manual(values = c("red","blue","darkgreen")) +
+  labs(title = "Portfolio Daily Log Returns",
+       subtitle = paste0(round(conf*100), "% VaR cutoffs by method"),
+       x = "Daily log return", y = "Frequency")
